@@ -1,6 +1,6 @@
 addon.name      = 'nofishing';
 addon.author    = 'Redbaren';
-addon.version   = '1.1';
+addon.version   = '1.2';
 addon.desc      = 'Blocks fishing music so zone BGM keeps playing.';
 
 require('common');
@@ -8,9 +8,15 @@ local chat = require('chat');
 
 local nofishing = {
     zoneBgm = 0,
-    restoreFrames = 0,
     zoneMusic = {},
+    injectUntil = 0,
+    lastInject = 0,
 };
+
+-- Re-inject cadence. Wall-clock based so 30fps, 60fps, and uncapped
+-- players all get identical timing.
+local INJECT_WINDOW   = 1.0;    -- total duration after cast to keep overriding
+local INJECT_INTERVAL = 0.167;  -- seconds between re-injects
 
 local settingsPath = string.format('%s/config/addons/%s/zonemusic.lua',
     AshitaCore:GetInstallPath(), addon.name);
@@ -77,20 +83,22 @@ ashita.events.register('packet_in', 'packet_in_cb', function (e)
     end
 end);
 
--- On fishing cast, force-restore BGM
+-- On fishing cast, start a short override window
 ashita.events.register('packet_out', 'packet_out_cb', function (e)
     if (e.id == 0x110 and nofishing.zoneBgm > 0) then
-        nofishing.restoreFrames = 60;
         setFishingMusic(nofishing.zoneBgm);
+        nofishing.lastInject = os.clock();
+        nofishing.injectUntil = os.clock() + INJECT_WINDOW;
     end
 end);
 
--- Keep injecting for a while after fishing starts
+-- Keep overriding channel 7 for a short window after the cast.
 ashita.events.register('d3d_present', 'present_cb', function ()
-    if (nofishing.restoreFrames > 0) then
-        nofishing.restoreFrames = nofishing.restoreFrames - 1;
-        if (nofishing.restoreFrames % 10 == 0 and nofishing.zoneBgm > 0) then
+    local now = os.clock();
+    if (now < nofishing.injectUntil and now - nofishing.lastInject >= INJECT_INTERVAL) then
+        if (nofishing.zoneBgm > 0) then
             setFishingMusic(nofishing.zoneBgm);
+            nofishing.lastInject = now;
         end
     end
 end);
